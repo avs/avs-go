@@ -36,7 +36,7 @@ export const AvsElementMixin = <T extends Constructor<LitElement>>(superClass: T
      * @param url URL to an instance of AVS/Go server or file to get.
      * @param model Model content to POST to the server (or undefined to generate a GET request).
      */
-    _httpRequest(url: string, onLoad?: (response: any) => void, onError?: () => void, model?: object) {
+    async _httpRequest(url: string, onLoad?: (response: any) => void, onError?: () => void, model?: object) {
       if (!url) {
         this._dispatchErrorEvent("'url' property must point to an instance of AVS/Go server.");
         onError?.();
@@ -52,38 +52,56 @@ export const AvsElementMixin = <T extends Constructor<LitElement>>(superClass: T
       };
 
       // Send the request
-      fetch(url, {
-        method: model ? 'POST' : 'GET',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: model ? JSON.stringify(body) : undefined
-      })
-        .then(response => response.json())
-        .then((response: HttpResponse) => {
-          if (response.error) {
-            this._processServerError(response.error);
-            onError?.();
+      try {
+        const response = await fetch(url, {
+          method: model ? 'POST' : 'GET',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: model ? JSON.stringify(body) : undefined
+        });
+
+        if (!response.ok) {
+          try {
+            const json = await response.json();
+            this._processGoException(json.error);
           }
-          else {
-            onLoad?.(response);
+          catch (e) {
+            const text = await response.text();
+            this._dispatchErrorEvent(text);
           }
-        })
-        .catch(error => {
-          this._dispatchErrorEvent(error);
           onError?.();
-        });        
+          return;
+        }
+
+        const json = await response.json();
+        onLoad?.(json);
+      }
+      catch (e) {
+        this._dispatchErrorEvent(e);
+        onError?.();
+      }        
     }
 
     /**
+     * Process a GoException from the server.
      * @param error
      */
-    _processServerError(error: string) {
+    _processGoException(error: string) {
       if (!error) {
         return;
       }
 
-      const goException = JSON.parse(decodeURIComponent(error.replace(/\+/g, '%20')));
+      const json = decodeURIComponent(error.replace(/\+/g, '%20'));
+      let goException;
+      try {
+        goException = JSON.parse(json);
+      }
+      catch (e) {
+        this._dispatchErrorEvent(error);
+        return;
+      }
+
       let output = "An error occurred on the AVS/Go server";
 
       for (const key in goException) {
@@ -106,7 +124,7 @@ export const AvsElementMixin = <T extends Constructor<LitElement>>(superClass: T
     }
 
     /**
-     * 
+     * Dispatch an avs-error event containing error information.
      * @param {any} error
      */
      _dispatchErrorEvent(error: string) {
